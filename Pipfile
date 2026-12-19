@@ -4,10 +4,7 @@ verify_ssl = true
 name = "pypi"
 
 [packages]
-google-genai = "*"
-pydantic = ">=2.0"
 requests = "*"
-cryptography = "*"
 
 [requires]
 python_version = "3"

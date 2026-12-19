@@ -1,0 +1,113 @@
+# AI-Augmented SIEM & SOC Architecture Using the ELK Stack
+
+## Overview
+
+Modern Security Operations Centers (SOCs) struggle with two opposing problems: raw infrastructure logs expose sensitive user data if ingested without sanitization, while high alert volumes overwhelm analysts.
+
+This project demonstrates an **ELK-first SIEM architecture** (Elasticsearch, Logstash, Kibana 9.6) protecting a TLS-encrypted web portal, paired with a lightweight **AI Triage & Human-in-the-Loop Governance** add-on. ELK handles the core security pipeline—centralized ingestion, in-flight PII redaction, TLS visibility, rule-based detection, and timeline correlation—while a small Python integration accelerates incident triage without allowing autonomous blocking.
+
+---
+
+## Architecture & Workflow
+
+```text
+[1. Web Portal & Traffic]     [2. Logstash: Parse & Redact]      [3. Elasticsearch & Kibana]        [4. AI Triage (Add-On)]
+  HTTPS NGINX (:8443)    -->   • Ingests JSON + TLS metadata -->  • Indexes structured telemetry -->  • Reads HIGH alerts from ES
+  • Normal PII login           • Redacts passwords & emails       • Correlates multi-stage attack     • Summarizes kill chain
+  • 3-Stage Intrusion          • Tags attack_stage & severity     • Kibana Discover investigation     • Human gate (y/n) -> ES Audit
+```
+
+### Component Roles
+
+| Component | Role in Architecture |
+| :--- | :--- |
+| **NGINX (HTTPS `:8443`)** | Simulated corporate web portal secured with a local CA-signed X.509 certificate (TLS 1.3), writing structured JSON access logs including `$ssl_protocol` and `$ssl_cipher`. |
+| **Logstash** | Ingestion and privacy-governance layer. Masks credentials, tokens, and email addresses *before* storage, and flags intrusion stages (`1_Initial_Access`, `2_Privilege_Abuse`, `3_Persistence`). |
+| **Elasticsearch** | Centralized SIEM datastore holding both sanitized operational telemetry (`web-security-logs`) and analyst-approved triage records (`ai-triage-audit`). |
+| **Kibana** | Visual SOC console for investigating correlated alerts, verifying TLS and PII redaction controls, and reviewing the governance audit trail. |
+| **AI Triage Scripts** | Optional ~55-line add-on (`triage_ollama.py` for fast local GPU inference; `triage_gemini.py` for cloud accuracy). Isolates untrusted logs against prompt injection and enforces human approval before writing decisions back to ELK. |
+
+---
+
+## Use Case: Correlated 4-Stage Web Portal Intrusion
+
+Rather than isolated alerts, `generate_attack.sh` simulates one continuous intrusion against the web portal:
+
+1. **Stage 0 — Baseline (`INFO`):** A legitimate employee logs into `/login` over HTTPS with email, password, and token parameters—proving Logstash redacts PII in flight.
+2. **Stage 1 — Initial Access (`HIGH` / `SQL_Injection`):** An attacker bypasses `/auth` via a SQLi tautology and extracts active session tokens via `UNION SELECT`.
+3. **Stage 2 — Privilege Abuse (`HIGH` / `Session_Replay`):** The attacker replays the harvested session nonce (`X-Session-Nonce: REPLAY-...`) against `/api/transfer`.
+4. **Stage 3 — Persistence & Evasion (`HIGH` / `Web_Shell_Persistence`):** The attacker invokes a dropped web-shell (`/uploads/shell.php?cmd=whoami`) containing an embedded prompt-injection note designed to trick automated AI triage.
+
+---
+
+## Prerequisites & One-Time Setup
+
+Works on both **Ubuntu (Docker / RTX GPU)** and **Fedora (Podman / SELinux)**.
+
+```bash
+# 1. Initialize workspace, create .env, and generate NGINX TLS certificates
+make init && make certs
+
+# 2. Install Python dependency (requests only)
+make deps
+
+# 3. Start ELK 9.6 + HTTPS NGINX and create Kibana Data Views
+make up && make kibana-setup
+
+# 4. (Optional, for local Ollama demo) Pre-load model into VRAM
+make warmup
+```
+
+Open Kibana at `http://localhost:5601/app/discover` and switch the Discover search bar to **KQL** mode.
+
+---
+
+## Live Demo Walkthrough (3 Narrated Steps)
+
+### Step 1 — Run the Intrusion Sequence
+```bash
+./generate_attack.sh
+```
+Narrate the four stages hitting HTTPS NGINX (`Stage 0` baseline PII login through `Stage 3` web-shell persistence).
+
+### Step 2 — Investigate & Correlate in Kibana (ELK Core Value)
+Refresh **Discover** on the **`Web Security Logs`** data view:
+* Inspect the `0_Baseline` event to verify `ssl_protocol: TLSv1.3`, `password=[REDACTED]`, `token=[REDACTED]`, and `[REDACTED_EMAIL]`.
+* Filter `security_alert: true` to reconstruct the full 3-stage kill chain (`1_Initial_Access` -> `2_Privilege_Abuse` -> `3_Persistence`) in one timeline.
+
+### Step 3 — Run Governed AI Triage & Close the Audit Loop
+Run local Ollama triage (default for live demo):
+```bash
+pipenv run python triage_ollama.py
+```
+*(Or run `pipenv run python triage_gemini.py` for cloud triage via Gemini 4 Hydrogen/Neon.)*
+
+* Review the correlated incident brief and confirm `prompt_injection_detected: true` (the evasion note failed to lower `risk_score`).
+* Enter `y` at the **Human-in-the-Loop Governance Gate**.
+* Switch Kibana Discover to **`AI Triage Governance Audit`** (`ai-triage-audit*`) to show the recorded analyst approval alongside the AI brief.
+
+---
+
+## Directory Structure
+
+```text
+.
+├── compose.yaml                    # Elasticsearch, Kibana, Logstash 9.6 + HTTPS NGINX
+├── Makefile                        # Setup-only helper (up, down, certs, kibana-setup, warmup)
+├── Pipfile                         # Minimal Python environment (requests)
+├── .env.example                    # Environment template for ES, Ollama, and Gemini
+├── generate_attack.sh              # 4-stage intertwined HTTPS intrusion script
+├── triage_ollama.py                # Default local LLM triage + human governance gate
+├── triage_gemini.py                # Optional cloud LLM triage (Gemini Interactions REST API)
+├── nginx/default.conf              # TLS 1.3 NGINX config with JSON audit logging
+├── logstash/pipeline/logstash.conf # PII redaction + 3-stage detection pipeline
+└── scripts/generate_certs.sh       # Local Root CA & NGINX X.509 certificate generator
+```
+
+---
+
+## Production Hardening & Enterprise Path
+
+In a production deployment, this architecture extends in two directions:
+* **Cluster & Audit Integrity:** Enable Elasticsearch/Logstash mTLS (`xpack.security.enabled=true`), role-based access control (RBAC), and cryptographic log sealing (HMAC / digital signatures) for audit non-repudiation.
+* **Native Elastic AI Operations:** On Elastic Enterprise / Elastic Cloud, external triage scripts can be replaced by **Elastic Agent Builder**, **Attack Discovery**, and **AlertZero** workflows running natively inside Kibana with RBAC-scoped ES|QL tools.
