@@ -65,21 +65,28 @@ Open Kibana at `http://localhost:5601/app/discover` and switch the Discover sear
 ## Live Demo Walkthrough (3 Narrated Steps)
 
 ### Step 1 — Run the Intrusion Sequence
+
 ```bash
 ./generate_attack.sh
 ```
+
 Narrate the four stages hitting HTTPS NGINX (`Stage 0` baseline PII login through `Stage 3` web-shell persistence).
 
 ### Step 2 — Investigate & Correlate in Kibana (ELK Core Value)
+
 Refresh **Discover** on the **`Web Security Logs`** data view:
+
 * Inspect the `0_Baseline` event to verify `ssl_protocol: TLSv1.3`, `password=[REDACTED]`, `token=[REDACTED]`, and `[REDACTED_EMAIL]`.
 * Filter `security_alert: true` to reconstruct the full 3-stage kill chain (`1_Initial_Access` -> `2_Privilege_Abuse` -> `3_Persistence`) in one timeline.
 
 ### Step 3 — Run Governed AI Triage & Close the Audit Loop
+
 Run local Ollama triage (default for live demo):
+
 ```bash
-pipenv run python triage_ollama.py
+pipenv run python triage_ollama.py # or triage_gemini.py 
 ```
+
 *(Or run `pipenv run python triage_gemini.py` for cloud triage via Gemini 4 Hydrogen/Neon.)*
 
 * Review the correlated incident brief and confirm `prompt_injection_detected: true` (the evasion note failed to lower `risk_score`).
@@ -109,5 +116,6 @@ pipenv run python triage_ollama.py
 ## Production Hardening & Enterprise Path
 
 In a production deployment, this architecture extends in two directions:
+
 * **Cluster & Audit Integrity:** Enable Elasticsearch/Logstash mTLS (`xpack.security.enabled=true`), role-based access control (RBAC), and cryptographic log sealing (HMAC / digital signatures) for audit non-repudiation.
 * **Native Elastic AI Operations:** On Elastic Enterprise / Elastic Cloud, external triage scripts can be replaced by **Elastic Agent Builder**, **Attack Discovery**, and **AlertZero** workflows running natively inside Kibana with RBAC-scoped ES|QL tools.
