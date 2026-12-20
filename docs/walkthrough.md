@@ -1,3 +1,5 @@
+# Demo Walkthrough
+
 ### 1. Pre-Flight Clean Reset (10 Minutes Before Presenting)
 
 Run these commands on your Ubuntu tower PC to wipe all leftover dev logs and indices so Kibana starts completely spotless:
